@@ -22,6 +22,9 @@ export function getDb(): Database.Database {
 function runParallelTracksMigration(db: Database.Database) {
   // Idempotent: skip if run_profile_tracks already has rows or workflow_steps already has email-tracked rows
   try {
+    const hasStateColumn = (db.prepare("PRAGMA table_info(run_profiles)").all() as { name: string }[]).some(c => c.name === "state");
+    if (!hasStateColumn) return;  // Migration lief schon → nichts zu tun
+    
     const alreadyRun = (db.prepare("SELECT COUNT(*) as c FROM run_profile_tracks").get() as { c: number }).c > 0
       || (db.prepare("SELECT COUNT(*) as c FROM workflow_steps WHERE track = 'email'").get() as { c: number }).c > 0;
     if (alreadyRun) return;
