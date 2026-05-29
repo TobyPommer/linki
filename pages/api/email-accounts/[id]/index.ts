@@ -1,77 +1,80 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/pages/api/auth/[...nextauth]";
 import { getDb } from "@/lib/db";
+import { encrypt } from "@/lib/crypto";
+import { randomUUID } from "crypto";
 
-export default function handler(req: NextApiRequest, res: NextApiResponse) {
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).json({ error: "Unauthorized" });
+
   const db = getDb();
-  const id = req.query.id as string;
 
   if (req.method === "GET") {
-    const account = db
-      .prepare("SELECT id, name, from_email, from_name, reply_to, smtp_host, smtp_port, smtp_secure, imap_host, imap_port, username, imap_username, daily_email_limit, active_hours_start, active_hours_end, timezone, working_days, is_verified, signature, ramp_up_enabled, ramp_start_date, created_at FROM email_accounts WHERE id = ?")
-      .get(id);
-    if (!account) return res.status(404).json({ error: "not found" });
-    return res.json(account);
+    const accounts = db
+      .prepare(`
+        SELECT ea.id, ea.name, ea.from_email, ea.from_name, ea.reply_to,
+               ea.smtp_host, ea.smtp_port, ea.smtp_secure,
+               ea.imap_host, ea.imap_port, ea.username, ea.imap_username,
+               ea.daily_email_limit, ea.active_hours_start, ea.active_hours_end,
+               ea.timezone, ea.working_days, ea.is_verified, ea.signature,
+               ea.ramp_up_enabled, ea.ramp_start_date, ea.created_at,
+               (SELECT COUNT(DISTINCT rp.run_id) FROM run_profiles rp
+                JOIN runs r ON rp.run_id = r.id
+                WHERE rp.email_account_id = ea.id
+                AND r.status IN ('running', 'paused')) AS active_run_count
+        FROM email_accounts ea ORDER BY ea.created_at DESC
+      `)
+      .all();
+    return res.json(accounts);
   }
 
-  if (req.method === "PUT") {
+  if (req.method === "POST") {
     const {
       name, from_email, from_name, reply_to,
-      smtp_host, smtp_port, smtp_secure,
-      imap_host, imap_port,
+      smtp_host, smtp_port = 587, smtp_secure = 0,
+      imap_host, imap_port = 993,
       username, password,
       imap_username, imap_password,
-      daily_email_limit,
-      active_hours_start, active_hours_end,
-      timezone, working_days,
+      daily_email_limit = 50,
+      active_hours_start = 9, active_hours_end = 18,
+      timezone = "UTC", working_days = "1,2,3,4,5",
       signature,
-      ramp_up_enabled,
+      ramp_up_enabled = 1,
       ramp_start_date,
     } = req.body;
 
-    const rampEnabled = ramp_up_enabled != null ? (ramp_up_enabled ? 1 : 0) : null;
+    if (!name || !from_email || !smtp_host || !username || !password) {
+      return res.status(400).json({ error: "name, from_email, smtp_host, username, password required" });
+    }
 
-    // Build password SET clauses only when provided (don't wipe on partial update)
-    const pwClause = password ? "password = ?," : "";
-    const imapPwClause = imap_password ? "imap_password = ?," : "";
-
-    const pwParams = password ? [password] : [];
-    const imapPwParams = imap_password ? [imap_password] : [];
-
+    const id = randomUUID();
+    const resolvedRampStart = ramp_start_date ?? new Date().toISOString().slice(0, 10);
+    const encryptedPassword = encrypt(password);
+    const encryptedImapPassword = imap_password ? encrypt(imap_password) : null;
     db.prepare(`
-      UPDATE email_accounts SET
-        name = COALESCE(?, name), from_email = COALESCE(?, from_email),
-        from_name = ?, reply_to = ?, smtp_host = COALESCE(?, smtp_host),
-        smtp_port = COALESCE(?, smtp_port), smtp_secure = COALESCE(?, smtp_secure),
-        imap_host = ?, imap_port = COALESCE(?, imap_port),
-        username = COALESCE(?, username), ${pwClause}
-        imap_username = ?, ${imapPwClause}
-        daily_email_limit = COALESCE(?, daily_email_limit),
-        active_hours_start = COALESCE(?, active_hours_start),
-        active_hours_end = COALESCE(?, active_hours_end),
-        timezone = COALESCE(?, timezone), working_days = COALESCE(?, working_days),
-        signature = ?, ramp_up_enabled = COALESCE(?, ramp_up_enabled),
-        ramp_start_date = COALESCE(?, ramp_start_date)
-      WHERE id = ?
+      INSERT INTO email_accounts
+        (id, name, from_email, from_name, reply_to, smtp_host, smtp_port, smtp_secure,
+         imap_host, imap_port, username, password,
+         imap_username, imap_password,
+         daily_email_limit, active_hours_start, active_hours_end, timezone, working_days, signature,
+         ramp_up_enabled, ramp_start_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      name ?? null, from_email ?? null, from_name ?? null, reply_to ?? null,
-      smtp_host ?? null, smtp_port ?? null, smtp_secure ?? null,
-      imap_host ?? null, imap_port ?? null,
-      username ?? null, ...pwParams,
-      imap_username ?? null, ...imapPwParams,
-      daily_email_limit ?? null,
-      active_hours_start ?? null, active_hours_end ?? null,
-      timezone ?? null, working_days ?? null,
-      signature ?? null, rampEnabled, ramp_start_date ?? null,
-      id
+      id, name, from_email, from_name ?? null, reply_to ?? null,
+      smtp_host, smtp_port, smtp_secure,
+      imap_host ?? null, imap_port,
+      username, encryptedPassword,
+      imap_username ?? null, encryptedImapPassword,
+      daily_email_limit, active_hours_start, active_hours_end, timezone, working_days,
+      signature ?? null,
+      ramp_up_enabled ? 1 : 0, resolvedRampStart
     );
 
-    return res.json({ ok: true });
+    return res.status(201).json({ id });
   }
 
-  if (req.method === "DELETE") {
-    db.prepare("DELETE FROM email_accounts WHERE id = ?").run(id);
-    return res.json({ ok: true });
-  }
-
+  res.setHeader("Allow", ["GET", "POST"]);
   res.status(405).end();
 }

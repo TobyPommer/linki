@@ -4,8 +4,6 @@ import { randomUUID } from "crypto";
 import { completeWithTool } from "@/lib/openrouter";
 import { getDb } from "@/lib/db";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
 export interface AgentConfig {
   system_prompt: string | null;
   user_prompt: string | null;
@@ -26,8 +24,8 @@ export interface ContactData {
   summary: string | null;
   seniority: string | null;
   tenure_months: number | null;
-  spotlight_badges: string | null; // JSON array string
-  positions_json: string | null; // JSON array string
+  spotlight_badges: string | null;
+  positions_json: string | null;
   company_industry: string | null;
   company_location: string | null;
 }
@@ -39,33 +37,30 @@ export interface CompanyData {
   description: string | null;
   employee_count: number | null;
   website: string | null;
-  technology_names: string | null; // JSON array string
-  keywords: string | null; // JSON array string
+  technology_names: string | null;
+  keywords: string | null;
 }
 
 export interface WriteParams {
   apiKey: string;
   model: string;
   stepType: "email" | "message";
-  stepPrompt: string; // per-step instruction from the workflow step
-  maxWords?: number; // optional word budget enforced via retry
-  language?: string; // language for generated content (default: English)
-  campaignPrompt?: string; // per-campaign context: USP, persona, tone override for this campaign
+  stepPrompt: string;
+  maxWords?: number;
+  language?: string;
+  campaignPrompt?: string;
   contact: ContactData;
   company: CompanyData | null;
   agentConfig: AgentConfig;
-  // followup context — only for email steps that are follow-ups
   followupContext?: {
-    followupNumber: number; // 1 = first followup (after cold email), 2 = second, etc.
+    followupNumber: number;
     previousSubject: string;
     previousBody: string;
   };
-  // followup context — only for LinkedIn message steps that are follow-ups
   previousMessageContext?: {
-    followupNumber: number; // 1 = first followup (after initial message), 2 = second, etc.
+    followupNumber: number;
     previousMessage: string;
   };
-  // for logging
   runId?: string;
   targetId?: string;
   stepId?: string;
@@ -86,14 +81,23 @@ export interface MessageResult {
   cost_usd: number | null;
 }
 
-// ─── Default system prompt ────────────────────────────────────────────────────
+const MAX_STEP_PROMPT_LENGTH = 2_000;
+const MAX_CAMPAIGN_PROMPT_LENGTH = 4_000;
+const MAX_SYSTEM_PROMPT_LENGTH = 8_000;
+
+function sanitizePrompt(text: string, maxLength: number, fieldName: string): string {
+  const clean = text.replace(/\0/g, "");
+  if (clean.length > maxLength) {
+    console.warn(`[agent] ${fieldName} truncated from ${clean.length} to ${maxLength} chars`);
+    return clean.slice(0, maxLength);
+  }
+  return clean;
+}
 
 const DEFAULT_SYSTEM_PROMPT = fs.readFileSync(
   path.join(process.cwd(), "prompts", "agent-system.md"),
   "utf8",
 );
-
-// ─── Context builders ─────────────────────────────────────────────────────────
 
 export function buildContactContext(
   contact: ContactData,
@@ -192,20 +196,17 @@ export function buildContactContext(
 export function buildSystemPrompt(agentConfig: AgentConfig, campaignPrompt?: string): string {
   const parts: string[] = [];
 
-  // Base instructions — from file or user-overridden version
-  parts.push(agentConfig.system_prompt?.trim() || DEFAULT_SYSTEM_PROMPT);
+  const rawSystemPrompt = agentConfig.system_prompt?.trim() || DEFAULT_SYSTEM_PROMPT;
+  parts.push(sanitizePrompt(rawSystemPrompt, MAX_SYSTEM_PROMPT_LENGTH, "system_prompt"));
 
-  // Sender context from user (global, about the sender's business)
   if (agentConfig.user_prompt?.trim()) {
-    parts.push("## Sender context\n" + agentConfig.user_prompt.trim());
+    parts.push("## Sender context\n" + sanitizePrompt(agentConfig.user_prompt.trim(), MAX_CAMPAIGN_PROMPT_LENGTH, "user_prompt"));
   }
 
-  // Campaign-specific context — overrides or extends sender context for this campaign
   if (campaignPrompt?.trim()) {
-    parts.push("## Campaign context\n" + campaignPrompt.trim());
+    parts.push("## Campaign context\n" + sanitizePrompt(campaignPrompt.trim(), MAX_CAMPAIGN_PROMPT_LENGTH, "campaignPrompt"));
   }
 
-  // Examples
   if (agentConfig.email_examples?.trim()) {
     parts.push(
       "## Email examples (match this tone and style)\n" +
@@ -221,8 +222,6 @@ export function buildSystemPrompt(agentConfig: AgentConfig, campaignPrompt?: str
 
   return parts.join("\n\n---\n\n");
 }
-
-// ─── Tools ───────────────────────────────────────────────────────────────────
 
 const EMAIL_TOOL = {
   type: "function" as const,
@@ -286,14 +285,10 @@ Rules:
   },
 };
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
-// Replace known {{variables}} with real contact values, strip em-dashes,
-// and throw if any unknown {{placeholder}} remains.
 function postProcess(text: string, contact: ContactData): string {
   const firstName =
     contact.first_name ?? contact.full_name?.split(" ")[0] ?? "";
@@ -309,7 +304,6 @@ function postProcess(text: string, contact: ContactData): string {
     )
     .replace(/\{\{company\}\}/gi, contact.company ?? "")
     .replace(/\{\{title\}\}/gi, contact.title ?? "")
-    // em-dash → comma+space
     .replace(/\s*—\s*/g, ", ");
 
   const unknown = out.match(/\{\{[^}]+\}\}/);
@@ -321,8 +315,6 @@ function postProcess(text: string, contact: ContactData): string {
 
   return out;
 }
-
-// ─── Core write function ──────────────────────────────────────────────────────
 
 interface WriteResult {
   subject?: string;
@@ -349,18 +341,8 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
         ? "**Language: Choose the most appropriate language for this recipient based on their profile.**"
         : "";
 
-  const ordinals = [
-    "first",
-    "second",
-    "third",
-    "fourth",
-    "fifth",
-    "sixth",
-    "seventh",
-    "eighth",
-    "ninth",
-    "tenth",
-  ];
+  const ordinals = ["first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth"];
+
   const followupSection = params.followupContext
     ? [
         "",
@@ -384,6 +366,8 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
       ].join("\n")
     : "";
 
+  const safeStepPrompt = sanitizePrompt(params.stepPrompt, MAX_STEP_PROMPT_LENGTH, "stepPrompt");
+
   const userMessage = [
     contactContext,
     followupSection,
@@ -391,11 +375,8 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
     "",
     ...(languageNote ? [languageNote, ""] : []),
     "## Step instruction",
-    params.stepPrompt + maxWordsNote,
+    safeStepPrompt + maxWordsNote,
   ].join("\n");
-
-  console.log("[agent] system prompt:\n---\n" + systemPrompt + "\n---");
-  console.log("[agent] user message:\n---\n" + userMessage + "\n---");
 
   const tool = params.stepType === "email" ? EMAIL_TOOL : MESSAGE_TOOL;
 
@@ -409,7 +390,6 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
     tool,
   );
 
-  // Word budget enforcement — one retry if over limit
   if (params.maxWords) {
     const bodyText = (result.args.body as string) ?? "";
     if (countWords(bodyText) > params.maxWords) {
@@ -418,7 +398,7 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
         "",
         ...(languageNote ? [languageNote, ""] : []),
         "## Step instruction",
-        params.stepPrompt + maxWordsNote,
+        safeStepPrompt + maxWordsNote,
         "",
         `## Previous attempt (too long — ${countWords(bodyText)} words, limit is ${params.maxWords})`,
         bodyText,
@@ -450,14 +430,11 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
         )
       : undefined;
 
-  // Log to agent_sessions
   try {
     const db = getDb();
     db.prepare(
-      `
-      INSERT INTO agent_sessions (id, run_id, target_id, step_id, model, input_tokens, output_tokens, cost_usd, prompt, generated_text, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `,
+      `INSERT INTO agent_sessions (id, run_id, target_id, step_id, model, input_tokens, output_tokens, cost_usd, prompt, generated_text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
     ).run(
       randomUUID(),
       params.runId ?? null,
@@ -483,8 +460,6 @@ async function writeMessage(params: WriteParams): Promise<WriteResult> {
   };
 }
 
-// ─── Public API ───────────────────────────────────────────────────────────────
-
 export async function writeEmail(params: WriteParams): Promise<EmailResult> {
   const { subject, body, input_tokens, output_tokens, cost_usd } =
     await writeMessage({ ...params, stepType: "email" });
@@ -506,8 +481,6 @@ export async function writeLinkedInMessage(
   });
   return { body, input_tokens, output_tokens, cost_usd };
 }
-
-// ─── DB helpers ───────────────────────────────────────────────────────────────
 
 export function getAgentConfig(): AgentConfig {
   const db = getDb();
@@ -531,12 +504,10 @@ export function getContactWithCompany(
   const db = getDb();
   const contact = db
     .prepare(
-      `
-    SELECT id, first_name, last_name, full_name, title, company, location,
-           headline, summary, seniority, tenure_months, spotlight_badges,
-           positions_json, company_industry, company_location, company_id
-    FROM targets WHERE id = ?
-  `,
+      `SELECT id, first_name, last_name, full_name, title, company, location,
+              headline, summary, seniority, tenure_months, spotlight_badges,
+              positions_json, company_industry, company_location, company_id
+       FROM targets WHERE id = ?`,
     )
     .get(targetId) as (ContactData & { company_id: string | null }) | undefined;
 
@@ -546,11 +517,9 @@ export function getContactWithCompany(
   if (contact.company_id) {
     company = db
       .prepare(
-        `
-      SELECT name, industry, location, description, employee_count,
-             website, technology_names, keywords
-      FROM companies WHERE id = ?
-    `,
+        `SELECT name, industry, location, description, employee_count,
+                website, technology_names, keywords
+         FROM companies WHERE id = ?`,
       )
       .get(contact.company_id) as CompanyData | null;
   }

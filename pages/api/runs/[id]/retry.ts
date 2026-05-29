@@ -1,8 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/pages/api/auth/[...nextauth]";
 import { getDb } from "@/lib/db";
 
-export default function handler(req: NextApiRequest, res: NextApiResponse) {
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") return res.status(405).end();
+
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).json({ error: "Unauthorized" });
 
   const db = getDb();
   const runId = req.query.id as string;
@@ -11,7 +16,6 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
   if (!target_ids?.length) return res.status(400).json({ error: "target_ids required" });
 
   const placeholders = target_ids.map(() => "?").join(",");
-  // Retry: reset all failed track-runs for these profiles back to in_progress
   const rpRows = db.prepare(
     `SELECT id FROM run_profiles WHERE run_id = ? AND target_id IN (${placeholders})`
   ).all(runId, ...target_ids) as { id: string }[];

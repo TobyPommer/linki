@@ -2,6 +2,7 @@ import { chromium } from "playwright-extra";
 import type { Browser, BrowserContext, Page } from "playwright";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import { getDb } from "@/lib/db";
+import { encrypt, safeDecrypt } from "@/lib/crypto";
 
 chromium.use(StealthPlugin());
 
@@ -41,7 +42,7 @@ async function getOrCreateContext(accountId: string): Promise<BrowserContext> {
     let storageState: object | undefined;
     if (account.cookies_json) {
       try {
-        storageState = JSON.parse(account.cookies_json);
+        storageState = JSON.parse(safeDecrypt(account.cookies_json));
       } catch {
         // Invalid storage state — will need re-auth
       }
@@ -58,7 +59,6 @@ async function getOrCreateContext(accountId: string): Promise<BrowserContext> {
       permissions: ["clipboard-read", "clipboard-write"],
     });
 
-    // Auto-evict from map when context closes for any reason (crash, session expiry, etc.)
     ctx.on("close", () => { if (contexts.get(accountId) === ctx) contexts.delete(accountId); });
 
     contexts.set(accountId, ctx);
@@ -67,24 +67,20 @@ async function getOrCreateContext(accountId: string): Promise<BrowserContext> {
   return contexts.get(accountId)!;
 }
 
-/** Returns the BrowserContext for an account (for API calls via ctx.request) */
 export async function getSessionContext(accountId: string): Promise<BrowserContext> {
   try {
     return await getOrCreateContext(accountId);
   } catch {
-    // First attempt failed — evict and retry once with a fresh context
     contexts.delete(accountId);
     return getOrCreateContext(accountId);
   }
 }
 
-/** Returns a new Page from the account's browser context */
 export async function getSessionPage(accountId: string): Promise<Page> {
   const ctx = await getOrCreateContext(accountId);
   try {
     return await ctx.newPage();
   } catch {
-    // Context was dead — evict and retry once with a fresh context
     contexts.delete(accountId);
     const freshCtx = await getOrCreateContext(accountId);
     return freshCtx.newPage();
@@ -97,7 +93,7 @@ export async function saveSessionState(accountId: string): Promise<void> {
   const db = getDb();
   const state = await ctx.storageState();
   db.prepare("UPDATE accounts SET cookies_json = ?, is_authenticated = 1 WHERE id = ?").run(
-    JSON.stringify(state),
+    encrypt(JSON.stringify(state)),
     accountId
   );
 }
@@ -110,11 +106,6 @@ export async function closeSession(accountId: string): Promise<void> {
   }
 }
 
-/**
- * Opens a visible browser, navigates to LinkedIn login, and waits for the user
- * to complete login manually. Returns when the user reaches /feed.
- * Saves the full storage state to DB and marks account as authenticated.
- */
 export async function authenticateAccount(accountId: string): Promise<void> {
   const db = getDb();
   const account = db.prepare("SELECT * FROM accounts WHERE id = ?").get(accountId) as
@@ -122,10 +113,8 @@ export async function authenticateAccount(accountId: string): Promise<void> {
     | undefined;
   if (!account) throw new Error(`Account ${accountId} not found`);
 
-  // Close any existing context for this account — start fresh
   await closeSession(accountId);
 
-  // Always launch a VISIBLE browser for manual login
   const visibleBrowser = await chromium.launch({
     headless: false,
     executablePath: CHROMIUM_PATH,
@@ -149,7 +138,6 @@ export async function authenticateAccount(accountId: string): Promise<void> {
     const page = await ctx.newPage();
     await page.goto("https://www.linkedin.com/login");
 
-    // Pre-fill email to save the user a step
     try {
       await page.waitForSelector("input#username", { timeout: 5000 });
       await page.fill("input#username", account.email);
@@ -157,13 +145,11 @@ export async function authenticateAccount(accountId: string): Promise<void> {
       // Input not found — page may have redirected already
     }
 
-    // Wait up to 3 minutes for the user to complete login and reach /feed
     await page.waitForURL("**/feed/**", { timeout: 180_000 });
 
-    // Save full storage state (cookies + localStorage) to DB
     const state = await ctx.storageState();
     db.prepare("UPDATE accounts SET cookies_json = ?, is_authenticated = 1 WHERE id = ?").run(
-      JSON.stringify(state),
+      encrypt(JSON.stringify(state)),
       accountId
     );
 

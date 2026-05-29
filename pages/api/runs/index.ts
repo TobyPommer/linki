@@ -1,8 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/pages/api/auth/[...nextauth]";
 import { getDb } from "@/lib/db";
 import { randomUUID } from "crypto";
 
-export default function handler(req: NextApiRequest, res: NextApiResponse) {
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).json({ error: "Unauthorized" });
+
   const db = getDb();
 
   if (req.method === "GET") {
@@ -37,12 +42,10 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
     if (!workflow_id || !list_id || !account_id)
       return res.status(400).json({ error: "workflow_id, list_id, account_id required" });
 
-    // Normalise email account list — prefer the new array, fall back to legacy single-id
     const emailAccountPool: string[] = Array.isArray(email_account_ids) && email_account_ids.length > 0
       ? email_account_ids
       : (email_account_id ? [email_account_id] : []);
 
-    // Check 1: only one active run per workflow
     const activeRun = db.prepare(
       "SELECT id FROM runs WHERE workflow_id = ? AND status IN ('running', 'paused') LIMIT 1"
     ).get(workflow_id) as { id: string } | undefined;
@@ -54,17 +57,14 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const runId = randomUUID();
-    // For backwards compat, store first email account on the run row (may be null for no-email campaigns)
     db
       .prepare("INSERT INTO runs (id, workflow_id, list_id, account_id, email_account_id) VALUES (?, ?, ?, ?, ?)")
       .run(runId, workflow_id, list_id, account_id, emailAccountPool[0] ?? null);
 
-    // Create run_profiles — either for selected targets or all targets in the list
     const candidates: { target_id: string }[] = Array.isArray(target_ids) && target_ids.length > 0
       ? (target_ids as string[]).map((id) => ({ target_id: id }))
       : db.prepare("SELECT target_id FROM list_targets WHERE list_id = ?").all(list_id) as { target_id: string }[];
 
-    // Exclude targets already enrolled in any run of this workflow
     const alreadyEnrolled = new Set(
       (db.prepare(
         `SELECT DISTINCT rp.target_id FROM run_profiles rp
@@ -73,7 +73,6 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
       ).all(workflow_id) as { target_id: string }[]).map((r) => r.target_id)
     );
 
-    // Exclude targets currently active in any other running/paused workflow
     const activeElsewhere = new Set(
       (db.prepare(
         `SELECT DISTINCT rp.target_id FROM run_profiles rp
@@ -89,7 +88,6 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
     const targets = candidates.filter((t) => !alreadyEnrolled.has(t.target_id) && !activeElsewhere.has(t.target_id));
 
     if (targets.length === 0) {
-      // Clean up the run we just created since there's nothing to enroll
       db.prepare("DELETE FROM runs WHERE id = ?").run(runId);
       return res.status(400).json({
         error: "all_already_enrolled",
@@ -97,18 +95,15 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
-    // Assign email accounts: company-grouped round-robin
-    // All targets at the same company get the same sender; companies cycle through the pool
     let emailAssignment: Map<string, string | null> = new Map();
     if (emailAccountPool.length > 0) {
-      // Load company_id for each candidate target
       const targetIds = targets.map(t => t.target_id);
       const placeholders = targetIds.map(() => "?").join(",");
       const companyRows = db.prepare(
         `SELECT id, company_id FROM targets WHERE id IN (${placeholders})`
       ).all(...targetIds) as { id: string; company_id: string | null }[];
 
-      const companyAccountMap = new Map<string, string>(); // company_id → email_account_id
+      const companyAccountMap = new Map<string, string>();
       let poolCursor = 0;
 
       for (const row of companyRows) {
@@ -119,18 +114,15 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
           }
           emailAssignment.set(row.id, companyAccountMap.get(row.company_id)!);
         } else {
-          // No company — assign individually round-robin
           emailAssignment.set(row.id, emailAccountPool[poolCursor % emailAccountPool.length]);
           poolCursor++;
         }
       }
     }
 
-    // Determine which tracks this workflow has steps for
     const workflowTracks = [...new Set(
       (db.prepare("SELECT DISTINCT track FROM workflow_steps WHERE workflow_id = ?").all(workflow_id) as { track: string }[]).map(r => r.track)
     )];
-    // If no track column exists yet (old DB), default to linkedin-only
     if (workflowTracks.length === 0) workflowTracks.push("linkedin");
 
     const insertProfile = db.prepare(
@@ -145,7 +137,6 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
         const rpId = randomUUID();
         insertProfile.run(rpId, runId, t.target_id, assignedEmailAccountId);
         for (const track of workflowTracks) {
-          // Skip email track if no email account is configured on this run
           if (track === "email" && !assignedEmailAccountId) continue;
           insertTrack.run(randomUUID(), rpId, track);
         }

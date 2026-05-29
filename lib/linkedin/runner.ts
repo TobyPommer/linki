@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
 import { randomUUID } from "crypto";
+import { safeDecrypt } from "@/lib/crypto";
 import { getSessionPage, saveSessionState, getSessionContext } from "@/lib/linkedin/session";
 import { visitProfile } from "@/lib/linkedin/visit";
 import { sendConnectionRequest, WeeklyLimitError, AlreadyConnectedError, PendingInviteError } from "@/lib/linkedin/connect";
@@ -11,20 +12,30 @@ import { writeEmail, writeLinkedInMessage, getAgentConfig, getContactWithCompany
 import { matchPerson } from "@/lib/apollo";
 import { enrichProfile } from "@/lib/linkedin/enrich";
 
-// Minimum gap between Sales Nav profile enrichment calls per account (ms)
 const SALES_NAV_ENRICH_MIN_GAP_MS = 5 * 60 * 1000;
-// Per-account timestamp of last ensureSalesNavEnriched execution
 const lastSalesNavEnrichAt: Record<string, number> = {};
 
-// Initial wait before first acceptance check (6h)
 const CONNECTION_RECHECK_HOURS = 6;
-// Max days to wait for acceptance before giving up
 const CONNECTION_MAX_WAIT_DAYS = 7;
-// Delay between profiles (seconds)
 const PROFILE_DELAY_MIN = 8;
 const PROFILE_DELAY_MAX = 20;
-// Poll interval (ms)
 const POLL_INTERVAL_MS = 30_000;
+
+const emailSendingInFlight = new Map<string, number>();
+
+function acquireEmailSlot(emailAccountId: string): void {
+  emailSendingInFlight.set(emailAccountId, (emailSendingInFlight.get(emailAccountId) ?? 0) + 1);
+}
+
+function releaseEmailSlot(emailAccountId: string): void {
+  const current = emailSendingInFlight.get(emailAccountId) ?? 1;
+  if (current <= 1) emailSendingInFlight.delete(emailAccountId);
+  else emailSendingInFlight.set(emailAccountId, current - 1);
+}
+
+function emailInFlightCount(emailAccountId: string): number {
+  return emailSendingInFlight.get(emailAccountId) ?? 0;
+}
 
 interface ScheduleConfig {
   active_hours_start: number;
@@ -126,9 +137,7 @@ interface WorkflowStep {
   message_position: number | null;
 }
 
-// A track-run row joined with its parent run_profile and run context
 interface TrackRun {
-  // run_profile_tracks columns
   id: string;
   run_profile_id: string;
   track: "linkedin" | "email";
@@ -139,7 +148,6 @@ interface TrackRun {
   last_email_subject: string | null;
   last_email_body: string | null;
   last_linkedin_message: string | null;
-  // joined from run_profiles / runs
   run_id: string;
   target_id: string;
   email_account_id: string | null;
@@ -168,8 +176,6 @@ interface Target {
 
 interface Template { id: string; body: string; }
 
-// ─── helpers ────────────────────────────────────────────────────────────────
-
 function log(db: ReturnType<typeof getDb>, runId: string, targetId: string | null, level: "info" | "warn" | "error", message: string) {
   db.prepare("INSERT INTO logs (id, run_id, target_id, level, message) VALUES (?, ?, ?, ?, ?)").run(randomUUID(), runId, targetId, level, message);
   console.log(`[runner] [${level}] run=${runId} target=${targetId ?? "-"} ${message}`);
@@ -191,9 +197,6 @@ function randomDelay(minSec: number, maxSec: number) { return sleep((minSec + Ma
 function nowIso() { return new Date().toISOString(); }
 function addHours(h: number) { return new Date(Date.now() + h * 3600_000).toISOString(); }
 function hoursSince(isoStr: string) { return (Date.now() - new Date(isoStr).getTime()) / 3600_000; }
-
-// ─── TrackRun verb layer ─────────────────────────────────────────────────────
-// These are the only functions that write to run_profile_tracks rows.
 
 function trAdvance(db: ReturnType<typeof getDb>, tr: TrackRun, steps: WorkflowStep[]) {
   const nextIndex = tr.current_step + 1;
@@ -236,9 +239,6 @@ function trRecordContext(db: ReturnType<typeof getDb>, tr: TrackRun, ctx: { link
   }
 }
 
-// ─── enforceSchedule helper ──────────────────────────────────────────────────
-// Returns true if the step may proceed. Returns false and reschedules if outside the window.
-
 function enforceSchedule(
   db: ReturnType<typeof getDb>,
   tr: TrackRun,
@@ -253,8 +253,6 @@ function enforceSchedule(
   trReschedule(db, tr, nextSlot);
   return false;
 }
-
-// ─── URL resolution ──────────────────────────────────────────────────────────
 
 async function resolveLinkedinUrl(db: ReturnType<typeof getDb>, target: Target, accountId: string): Promise<string> {
   if (target.linkedin_url?.includes("/in/")) return target.linkedin_url;
@@ -323,8 +321,6 @@ async function getLinkedinUrl(db: ReturnType<typeof getDb>, target: Target, acco
   if (target.linkedin_url?.includes("/in/")) return target.linkedin_url;
   return resolveLinkedinUrl(db, target, accountId);
 }
-
-// ─── pre-action enrichment ───────────────────────────────────────────────────
 
 async function ensureSalesNavEnriched(db: ReturnType<typeof getDb>, target: Target, accountId: string): Promise<void> {
   const fresh = db.prepare("SELECT enriched_profile_at, apollo_enriched_at, sales_nav_url, full_name FROM targets WHERE id = ?").get(target.id) as { enriched_profile_at: string | null; apollo_enriched_at: string | null; sales_nav_url: string | null; full_name: string | null } | undefined;
@@ -437,8 +433,6 @@ async function ensureApolloEnriched(db: ReturnType<typeof getDb>, target: Target
   }
 }
 
-// ─── step execution ──────────────────────────────────────────────────────────
-
 async function executeStep(
   db: ReturnType<typeof getDb>,
   runId: string,
@@ -457,7 +451,6 @@ async function executeStep(
     return;
   }
 
-  // Auto-unenroll if lead has replied on either channel — mark ALL track-runs for this profile skipped
   const replyCheck = db.prepare("SELECT last_replied_at, email_replied_at FROM targets WHERE id = ?").get(target.id) as { last_replied_at: string | null; email_replied_at: string | null };
   if (replyCheck?.last_replied_at || replyCheck?.email_replied_at) {
     const channel = replyCheck.email_replied_at ? "email" : "LinkedIn";
@@ -506,8 +499,6 @@ async function executeStep(
           trSkip(db, tr, `Did not accept connection after ${CONNECTION_MAX_WAIT_DAYS} days`);
           return;
         }
-        // Acceptance is detected by the daily sync-accepted job (scrolls invitation manager).
-        // Runner just re-checks degree from DB — no per-profile page visits needed.
         log(db, runId, target.id, "info", `${name} not yet accepted — rechecking in ${CONNECTION_RECHECK_HOURS}h`);
         trWait(db, tr, CONNECTION_RECHECK_HOURS);
         return;
@@ -625,7 +616,6 @@ async function executeStep(
 
       const freshTarget = db.prepare("SELECT * FROM targets WHERE id = ?").get(target.id) as Target;
       if (!freshTarget.email) {
-        // No email even after Apollo enrichment — skip only this email track
         log(db, runId, target.id, "warn", `${name} has no email address — skipping email track`);
         trSkip(db, tr, "No email address found");
         return;
@@ -712,9 +702,8 @@ async function executeStep(
         return;
       }
 
-      // Last-line-of-defense: re-check the daily limit for this email account against ground-truth
-      // (matched by run_profiles.email_account_id, the actual sender). If any prior gate is buggy,
-      // this catches the overshoot and reschedules instead of sending.
+      emailAccount.password = safeDecrypt(emailAccount.password);
+
       const sentTodayActual = (db.prepare(
         `SELECT COUNT(*) as c FROM logs l
          WHERE l.message LIKE 'Email sent%'
@@ -726,17 +715,23 @@ async function executeStep(
          )`
       ).get(emailAccountId) as { c: number }).c;
       const hardLimit = effectiveEmailLimit(emailAccountLimits);
-      if (sentTodayActual >= hardLimit) {
-        log(db, runId, target.id, "warn", `Daily limit guard tripped for ${emailAccountId} (${sentTodayActual}/${hardLimit}) — rescheduling ${name} to tomorrow`);
+      const inFlight = emailInFlightCount(emailAccountId);
+      if (sentTodayActual + inFlight >= hardLimit) {
+        log(db, runId, target.id, "warn", `Daily limit guard tripped for ${emailAccountId} (${sentTodayActual} sent + ${inFlight} in-flight / ${hardLimit} limit) — rescheduling ${name} to tomorrow`);
         trReschedule(db, tr, rescheduleToTomorrow(emailAccountLimits));
         return;
       }
+      acquireEmailSlot(emailAccountId);
 
       const sig = emailAccount.signature?.trim();
       const finalEmailBody = sig ? `${emailBody}\n\n--\n${sig}` : emailBody;
       db.prepare("UPDATE run_profile_tracks SET last_step_at = datetime('now') WHERE id = ?").run(tr.id);
       log(db, runId, target.id, "info", `Sending email to ${name} <${freshTarget.email}>`);
-      await sendEmail(emailAccount, freshTarget.email, emailSubject, finalEmailBody);
+      try {
+        await sendEmail(emailAccount, freshTarget.email, emailSubject, finalEmailBody);
+      } finally {
+        releaseEmailSlot(emailAccountId);
+      }
       trRecordContext(db, tr, { emailSubject, emailBody });
       trAdvance(db, tr, steps);
       log(db, runId, target.id, "info", `Email sent to ${name}`);
@@ -765,8 +760,6 @@ async function executeStep(
     trFail(db, tr, msg);
   }
 }
-
-// ─── global loop ─────────────────────────────────────────────────────────────
 
 const g = global as typeof global & { __linkiGlobalRunnerStarted?: boolean };
 
@@ -810,7 +803,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     seenAccounts.add(run.account_id);
   }
 
-  // Daily sync: stamp accepted connections from invitation manager (once per 23h per account)
   for (const accountId of seenAccounts) {
     if (shouldSyncAccepted(accountId)) {
       try {
@@ -828,7 +820,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     }
   }
 
-  // Sync email IMAP inboxes for each unique email account in active run profiles
   const activeRunIds = activeRuns.map(r => r.run_id);
   const activeEmailAccountIds: string[] = activeRunIds.length > 0
     ? [...new Set(
@@ -861,7 +852,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     }
   }
 
-  // Auto-complete runs where ALL track-runs across all profiles are terminal
   for (const run of activeRuns) {
     const remaining = (db.prepare(
       `SELECT COUNT(*) as c FROM run_profile_tracks rt
@@ -874,7 +864,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     }
   }
 
-  // Re-load active runs after potential completions
   const stillActive = db.prepare(`
     SELECT r.id as run_id, r.workflow_id, r.account_id, r.email_account_id,
            a.daily_connection_limit, a.daily_message_limit,
@@ -891,7 +880,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     if (!accountLimitsMap.has(run.account_id)) accountLimitsMap.set(run.account_id, run);
   }
 
-  // Build email account limits map
   const stillActiveRunIds = stillActive.map(r => r.run_id);
   const emailAccountIds: string[] = stillActiveRunIds.length > 0
     ? [...new Set(
@@ -908,7 +896,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     if (ea) emailAccountLimitsMap.set(emailAccountId, ea);
   }
 
-  // Count actions already done today per LinkedIn account
   const connectsSentToday = new Map<string, number>();
   const messagesSentToday = new Map<string, number>();
   for (const [accountId] of accountLimitsMap) {
@@ -924,8 +911,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     messagesSentToday.set(accountId, m);
   }
 
-  // Count emails sent today per email account — match by run_profiles.email_account_id
-  // (the actual sending account), not runs.email_account_id (which may differ when accounts rotate)
   const emailsSentToday = new Map<string, number>();
   for (const emailAccountId of emailAccountIds) {
     const e = (db.prepare(
@@ -941,7 +926,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     emailsSentToday.set(emailAccountId, e);
   }
 
-  // Steps cache: (workflow_id, track) → steps filtered by that track
   const stepsCache = new Map<string, WorkflowStep[]>();
   const getSteps = (workflowId: string, track: string): WorkflowStep[] => {
     const key = `${workflowId}|${track}`;
@@ -953,7 +937,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     return stepsCache.get(key)!;
   };
 
-  // Workflow prompt cache: workflow_id → campaign prompt string (or null)
   const workflowPromptCache = new Map<string, string | null>();
   const getWorkflowPrompt = (workflowId: string): string | null => {
     if (!workflowPromptCache.has(workflowId)) {
@@ -963,7 +946,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     return workflowPromptCache.get(workflowId) ?? null;
   };
 
-  // Collect ALL due track-runs across all active runs, oldest-due first
   const runIds = stillActive.map(r => r.run_id);
   const placeholders = runIds.map(() => "?").join(",");
   const dueTrackRuns = db.prepare(
@@ -980,14 +962,11 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
      ORDER BY rt.next_step_at ASC`
   ).all(...runIds) as TrackRun[];
 
-  // Enroll new pending track-runs — track remaining slots per account across runs
   const linkedinSlotsRemaining = new Map<string, number>();
   const enrolledEmailPairs = new Set<string>();
   for (const run of stillActive) {
     const limits = accountLimitsMap.get(run.account_id)!;
 
-    // LinkedIn track enrollment — each run gets its own enrollment, but all runs
-    // for the same account share the daily slot budget
     if (!linkedinSlotsRemaining.has(run.account_id)) {
       const connectsLeft = Math.max(0, (limits.daily_connection_limit ?? 20) - (connectsSentToday.get(run.account_id) ?? 0));
       const scheduledToday = (db.prepare(
@@ -1012,8 +991,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
       linkedinSlotsRemaining.set(run.account_id, slotsLeft - pending.length);
     }
 
-    // Email track enrollment — iterate per actual sending account used by this run's profiles
-    // (run_profiles.email_account_id may differ from runs.email_account_id when accounts are rotated)
     const runEmailAccountIds = (db.prepare(
       `SELECT DISTINCT rp.email_account_id FROM run_profiles rp
        WHERE rp.run_id = ? AND rp.email_account_id IS NOT NULL`
@@ -1050,7 +1027,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
 
   if (dueTrackRuns.length === 0) return;
 
-  // Apply daily limits — separate due track-runs into execute vs reschedule
   const toExecute: TrackRun[] = [];
   const toReschedule: TrackRun[] = [];
 
@@ -1100,12 +1076,10 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
         }
       }
     } else {
-      // visit, delay — no limit
       toExecute.push(tr);
     }
   }
 
-  // Reschedule overflow to tomorrow (use LinkedIn account schedule for reschedule)
   for (const tr of toReschedule) {
     const limits = accountLimitsMap.get(tr.account_id)!;
     const slot = rescheduleToTomorrow(limits);
@@ -1113,7 +1087,6 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
     log(db, tr.run_id, tr.target_id, "info", `Daily limit reached — rescheduled to ${slot}`);
   }
 
-  // Execute what's left
   for (const tr of toExecute) {
     const steps = getSteps(tr.workflow_id, tr.track);
     const limits = accountLimitsMap.get(tr.account_id)!;
@@ -1163,8 +1136,6 @@ function spreadEnrollBatch(
     log(db, runId, null, "info", `[${track}] Scheduled ${tgt?.full_name ?? tgt?.linkedin_url ?? row.run_profile_id} within active window`);
   }
 }
-
-// ─── public API ──────────────────────────────────────────────────────────────
 
 export function startRun(runId: string): void {
   const db = getDb();
