@@ -35,7 +35,7 @@ body { position: fixed; inset: 0; } /* iOS: kein Gummiband-Scrollen */
 .hero h1 .dot { color: var(--hero-color, var(--accent)); }
 .hero p { color: var(--fg-dim); font-size: var(--fs-s); margin-top: 10px; line-height: 1.45; max-width: 290px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; max-width: 300px; }
-.chip { font-size: var(--fs-xs); padding: 5px 10px; border-radius: 99px; background: var(--bg-elev); color: var(--fg-dim); border: 1px solid #ffffff10; }
+.chip { cursor: pointer; font-size: var(--fs-xs); padding: 5px 10px; border-radius: 99px; background: var(--bg-elev); color: var(--fg-dim); border: 1px solid #ffffff10; }
 .chip.on { color: var(--fg); border-color: var(--hero-color, var(--accent)); }
 .backend { position: absolute; bottom: calc(22px + var(--sab)); left: 22px; font-size: var(--fs-xs); color: var(--fg-dim); letter-spacing: .1em; }
 

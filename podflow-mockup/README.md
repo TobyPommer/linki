@@ -24,14 +24,15 @@ Jede Detail-Ebene hat zwei Modi: **Produzieren** (Aufnahme, KI-Bearbeitung, Entw
 und **Konsumieren** (Abspielen, KI-Zusammenfassung, Merken). Das ist „Production and
 consumption on the go“.
 
-## Bedienkonzept: ein Daumen, keine Klicks
+## Bedienkonzept: ein Daumen – Tippen zum Auswählen, Gesten zum Navigieren
 
-Es gibt keine Buttons, Tabs, Hamburger-Menüs oder Taps. Jede Ebene ist eine
+Es gibt keine Buttons, Tabs oder Hamburger-Menüs. Auswählen geht per Tippen, alles andere über Gesten. Jede Ebene ist eine
 **Dreh-Liste**, deren Fokus auf Daumenhöhe (60 % der Bildschirmhöhe, rechts) liegt.
 
 | Geste | Bewegung | Wirkung |
 |---|---|---|
 | **Bogen** | Daumen kurz halten (~0,25 s), Bogen erscheint, in Richtung des Ziels gleiten, loslassen | Sprung in jedes Feature **oder** Moduswechsel (Knoten unten rechts) |
+| **Tippen** | Eintrag in der Liste oder Unterfunktion (Chip) oben antippen | direkt auswählen / öffnen |
 | **Dial** | vertikal gleiten | Fokus durch die Einträge drehen (mit Haptik) |
 | **Flick ←** | kurz nach links schnippen | öffnen / ausführen |
 | **Flick →** | kurz nach rechts schnippen | zurück |

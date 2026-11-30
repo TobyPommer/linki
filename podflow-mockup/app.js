@@ -9,6 +9,7 @@
      DIAL   vertikal gleiten                    -> Fokus durch Liste drehen
      FLICK← schnell nach links                  -> öffnen / ausführen
      FLICK→ schnell nach rechts                 -> zurück
+     TAP    Eintrag / Chip antippen             -> direkt auswählen
      CIRCLE Kreis zeichnen                      -> Posten
      HOLD   ~0,85 s still halten                -> Sprache (Push-to-Talk)
      (Bildschirmränder bleiben bewusst frei: iOS/Android-Systemgesten)
@@ -107,14 +108,14 @@
       hero.innerHTML = `
         <h1>${f.label}<span class="dot">.</span></h1>
         <p>${m ? "Produzieren unterwegs – erzähl deine Geschichte." : "Konsumieren unterwegs – " + C.brand.claim}</p>
-        <div class="chips">${f.subs.map((s) => `<span class="chip">${s.label}</span>`).join("")}</div>
+        <div class="chips">${f.subs.map((s) => `<span class="chip" data-f="${f.id}" data-sub="${s.id}">${s.label}</span>`).join("")}</div>
         ${f.link ? `<p>Verbunden mit: ${f.link.map((id) => C.features.find((x) => x.id === id).label).join(" · ")}</p>` : ""}
         <div class="backend"></div>`;
     } else if (S.level === "feature") {
       hero.innerHTML = `
         <h1>${feat().label}<span class="dot">.</span></h1>
         <p>${cur.label} – ${m ? "aufnehmen, bearbeiten, posten." : "hören, sehen, zusammenfassen."}</p>
-        <div class="chips">${feat().subs.map((s) => `<span class="chip ${s.id === cur.id ? "on" : ""}">${s.label}</span>`).join("")}</div>`;
+        <div class="chips">${feat().subs.map((s) => `<span class="chip ${s.id === cur.id ? "on" : ""}" data-f="${S.feature}" data-sub="${s.id}">${s.label}</span>`).join("")}</div>`;
     } else if (S.level === "detail") {
       hero.innerHTML = `
         <h1>${subObj().label}<span class="dot">.</span></h1>
@@ -331,12 +332,31 @@
 
     if (type === "voice") return stopVoice();
     if (type === "arc") return closeArc(true);
+    if (type === "free" && Math.hypot(dx, dy) < G.holdSlop && dt < G.armMs) return tap(mirrorX(p.x), p.y, p.x);
     if (isCircle(pts)) return openPost();
     if (type === "dial") return;
     if (Math.abs(dx) > G.flickMin && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < G.flickMaxMs * 2) return dx < 0 ? activate() : back();
   };
   app.addEventListener("pointerup", end);
   app.addEventListener("pointercancel", (e) => { if (!g || e.pointerId !== g.id) return; clearTimers(); if (g.type === "voice") stopVoice(); if (arc.open) closeArc(false); g = null; fadeTrail(); });
+
+  /* Tippen = direkt auswählen (zusätzlich zu den Gesten) */
+  function tap(nx, y, rawX) {
+    // 1) Chips im Kopfbereich (Unterfunktionen) antippen
+    for (const ch of hero.querySelectorAll(".chip[data-sub]")) {
+      const r = ch.getBoundingClientRect(), a = app.getBoundingClientRect();
+      if (rawX >= r.left - a.left && rawX <= r.right - a.left && y >= r.top - a.top && y <= r.bottom - a.top) {
+        haptic(8); return goFeature(ch.dataset.f, ch.dataset.sub);
+      }
+    }
+    // 2) Eintrag der Dreh-Liste antippen (rechte Bildschirmhälfte)
+    if (nx < app.clientWidth * 0.35) return;
+    const step = cssNum("--item-step"), fy = app.clientHeight * G.focusY;
+    const i = S.focus + Math.round((y - fy) / step);
+    const n = items().length;
+    if (i < 0 || i >= n || Math.abs(i - S.focus) > 3) return;
+    S.focus = i; activate();
+  }
 
   function isCircle(pts) {
     if (pts.length < 14) return false;
