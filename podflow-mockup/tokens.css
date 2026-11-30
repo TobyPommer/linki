@@ -1,0 +1,52 @@
+/* =====================================================================
+   PodFlow – Design Tokens
+   ---------------------------------------------------------------------
+   EINZIGE Quelle für das visuelle Erscheinungsbild.
+   Alles hier kann frei geändert werden – live auch über das
+   Design-Panel (Taste "D" oder Sprachbefehl "Design").
+   ===================================================================== */
+:root {
+  /* ---------- Farben ---------- */
+  --bg:            #07080d;   /* App-Hintergrund                     */
+  --bg-elev:       #11131c;   /* Karten / Flächen                    */
+  --fg:            #f2f3f7;   /* Primärtext                          */
+  --fg-dim:        #8a8fa3;   /* Sekundärtext                        */
+  --accent-h:      262;       /* Akzent-Farbton (0–360)              */
+  --accent:        hsl(var(--accent-h) 95% 66%);
+  --accent-soft:   hsl(var(--accent-h) 95% 66% / .18);
+  --produce:       #ff5a5f;   /* Modus PRODUZIEREN (Aufnahme)        */
+  --consume:       #2fd6a7;   /* Modus KONSUMIEREN (Hören/Sehen)     */
+
+  /* Feature-Farben (Whiteboard-Reihenfolge) */
+  --f-call:        #4f8cff;
+  --f-video:       #8b5cf6;
+  --f-studio:      #f59e0b;
+  --f-community:   #22c55e;
+  --f-diary:       #ec4899;
+  --f-therapy:     #14b8a6;
+
+  /* ---------- Typografie ---------- */
+  --font:          "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-scale:    1;
+  --fs-xs:         calc(11px * var(--font-scale));
+  --fs-s:          calc(13px * var(--font-scale));
+  --fs-m:          calc(16px * var(--font-scale));
+  --fs-l:          calc(22px * var(--font-scale));
+  --fs-xl:         calc(34px * var(--font-scale));
+
+  /* ---------- Form ---------- */
+  --radius:        22px;
+  --glow:          0 0 40px var(--accent-soft);
+
+  /* ---------- Daumen-Zone / Gesten-Geometrie ---------- */
+  --thumb-zone:    46%;       /* Breite der aktiven Daumen-Zone       */
+  --rail-width:    6px;       /* sichtbare Leiste am Rand             */
+  --arc-radius:    150px;     /* Radius des Feature-Bogens            */
+  --node-size:     58px;      /* Größe der Bogen-Knoten               */
+  --item-step:     64px;      /* Abstand der Listeneinträge (Dial)    */
+
+  /* ---------- Bewegung ---------- */
+  --ease:          cubic-bezier(.2, .9, .2, 1);
+  --t-fast:        140ms;
+  --t-med:         320ms;
+}

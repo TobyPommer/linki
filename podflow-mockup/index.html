@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#07080d" />
+  <title>PodFlow – Gesten-Mockup</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="device">
+    <div id="app" data-mode="consume" data-hand="right">
+
+      <!-- Kopfzeile: nur Status, keine Bedienelemente -->
+      <header class="top">
+        <div class="brand"><span class="logo">◐</span><span id="brandName">PodFlow</span></div>
+        <div id="modePill" class="mode-pill">KONSUM</div>
+      </header>
+      <div id="crumb" class="crumb"></div>
+
+      <!-- Bühne: links Inhalt (nur ansehen), rechts Daumen-Zone -->
+      <main id="stage">
+        <section id="hero" class="hero"></section>
+        <div id="focusLine" class="focus-line"></div>
+        <ul id="list" class="list"></ul>
+      </main>
+
+      <!-- Daumen-Leiste am Rand -->
+      <div id="rail" class="rail"><div id="railThumb" class="rail-thumb"></div></div>
+
+      <!-- Feature-Bogen (Marking-Menu) -->
+      <div id="arc" class="arc"></div>
+
+      <!-- Gesten-Spur -->
+      <canvas id="trail"></canvas>
+
+      <!-- Sprach-Overlay -->
+      <div id="voice" class="voice">
+        <div class="orb"><span></span><span></span><span></span></div>
+        <div id="voiceText" class="voice-text">Ich höre zu …</div>
+        <input id="voiceInput" class="voice-input" placeholder="Befehl tippen (Fallback) + Enter" autocomplete="off" />
+      </div>
+
+      <!-- Feedback -->
+      <div id="toast" class="toast"></div>
+
+      <!-- Gesten-Legende -->
+      <div id="hints" class="hints">
+        <div><b>⟵ vom Rand</b> Bogen öffnen · gleiten · loslassen</div>
+        <div><b>↕ gleiten</b> durch Einträge drehen</div>
+        <div><b>← schnippen</b> öffnen · <b>→</b> zurück</div>
+        <div><b>◯ Kreis</b> posten</div>
+        <div><b>● halten</b> sprechen</div>
+        <div><b>↑ von unten</b> Produzieren ⇄ Konsumieren</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Design-Panel (Entwickler-Werkzeug, Taste D oder Sprache "Design") -->
+  <aside id="design" class="design">
+    <h3>Design-Tokens <small>live</small></h3>
+    <label>Akzent-Farbton <input type="range" min="0" max="360" data-var="--accent-h" /></label>
+    <label>Hintergrund <input type="color" data-var="--bg" /></label>
+    <label>Flächen <input type="color" data-var="--bg-elev" /></label>
+    <label>Produzieren <input type="color" data-var="--produce" /></label>
+    <label>Konsumieren <input type="color" data-var="--consume" /></label>
+    <label>Radius <input type="range" min="0" max="40" data-var="--radius" data-unit="px" /></label>
+    <label>Schriftgröße <input type="range" min="0.8" max="1.4" step="0.05" data-var="--font-scale" /></label>
+    <label>Bogen-Radius <input type="range" min="100" max="220" data-var="--arc-radius" data-unit="px" /></label>
+    <label>Listen-Abstand <input type="range" min="48" max="96" data-var="--item-step" data-unit="px" /></label>
+    <label>Hand
+      <select id="handSel"><option value="right">Rechts</option><option value="left">Links</option></select>
+    </label>
+    <label class="row"><input type="checkbox" id="wakeChk" /> Wachwort „Flow“ (dauerhaft zuhören)</label>
+    <div class="btns">
+      <button id="exportBtn">CSS exportieren</button>
+      <button id="resetBtn">Zurücksetzen</button>
+      <button id="closeDesign">Schließen</button>
+    </div>
+    <textarea id="exportOut" readonly></textarea>
+  </aside>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
