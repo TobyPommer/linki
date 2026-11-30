@@ -31,9 +31,9 @@ window.PODFLOW_CONFIG = {
       id: "video", label: "Video", color: "--f-video", icon: "▶",
       voice: ["video", "kamera"],
       subs: [
+        // Eigene Funktionen offen – bisher bestätigt: Transkription
         { id: "videocall",     label: "Video-Call",    voice: ["video call", "videoanruf"] },
         { id: "transcription", label: "Transkription", voice: ["transkription", "untertitel"] },
-        { id: "analysis",      label: "Analyse",       voice: ["analyse", "auswertung"] },
       ],
     },
     {

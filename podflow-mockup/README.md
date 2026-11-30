@@ -12,7 +12,7 @@ Kein Build, keine Abhängigkeiten.
 Backend: Cloud | LLM | Security
 └─ Features
    ├─ Call       → Call/Konferenz · Transkription · Analyse
-   ├─ Video      → Video-Call · Transkription · Analyse
+   ├─ Video      → Video-Call · Transkription (weitere Funktionen offen)
    ├─ Studio     → Sounds · Cuts · VoiceOver · Shorts · Translation
    ├─ Community  → Themes · Peers · Friends · Colleagues   ┐
    ├─ Diary      → Personal · For Family · For Journaling  ├ verbunden
@@ -31,13 +31,16 @@ Es gibt keine Buttons, Tabs, Hamburger-Menüs oder Taps. Jede Ebene ist eine
 
 | Geste | Bewegung | Wirkung |
 |---|---|---|
-| **Bogen** | vom rechten Rand nach innen wischen, Finger auf dem Bogen zum Feature gleiten, loslassen | Sprung direkt in jedes Feature (Marking-Menu) |
+| **Bogen** | Daumen kurz halten (~0,25 s), Bogen erscheint, in Richtung des Ziels gleiten, loslassen | Sprung in jedes Feature **oder** Moduswechsel (Knoten unten rechts) |
 | **Dial** | vertikal gleiten | Fokus durch die Einträge drehen (mit Haptik) |
 | **Flick ←** | kurz nach links schnippen | öffnen / ausführen |
 | **Flick →** | kurz nach rechts schnippen | zurück |
 | **Kreis ◯** | Kreis zeichnen | **Posten** (im Posting-Dialog: veröffentlichen) |
-| **Halten** | ca. 0,45 s still halten | Sprache (Push-to-Talk), loslassen = ausführen |
-| **Von unten ↑** | vom unteren Rand nach oben | Produzieren ⇄ Konsumieren |
+| **Lange halten** | ca. 0,85 s still halten | Sprache (Push-to-Talk), loslassen = ausführen |
+
+Die Bildschirmränder bleiben bewusst frei: Auf dem iPhone sind sie für Zurück-Wischen (Safari)
+und den Home-Indikator (unten) reserviert. Der Bogen wählt nach **Richtung**, nicht nach Position,
+und ist damit auch blind bedienbar.
 
 Linkshänder: Im Design-Panel „Hand: Links“ wählen, dann wird alles gespiegelt.
 
@@ -70,6 +73,21 @@ lokal gespeichert, „CSS exportieren“ liefert den `:root`-Block zum Zurückko
 
 Die Tokens folgen der Namenslogik, die sich 1:1 in Figma Variables / Tokens Studio übertragen lässt.
 
+## Auf dem iPhone (Web-App)
+
+- In Safari öffnen → Teilen → „Zum Home-Bildschirm“. Dann startet PodFlow im Vollbild ohne Browserleisten
+  (`manifest.webmanifest`, Apple-Meta-Tags, Safe-Area für Notch/Dynamic Island/Home-Indikator).
+- `sw.js` speichert die App für die Offline-Nutzung. Das funktioniert nur über HTTPS (oder localhost).
+- **Haptik:** iOS unterstützt `navigator.vibrate` nicht. Ab iOS 18 wird ein Taptic-Impuls über ein verstecktes
+  `<input switch>` ausgelöst. Ob das zuverlässig klappt, ist noch auf dem Gerät zu prüfen.
+- **Sprache:** Safari hat eine Spracherkennung, in installierten Home-Bildschirm-Apps war sie aber zeitweise
+  eingeschränkt. Das ist auf dem Gerät zu prüfen. Wenn sie fehlt, erscheint das Textfeld.
+  Mikrofon und Service Worker brauchen HTTPS.
+
+**Privat testen (nicht öffentlich):** Die Dateien auf einem eigenen Rechner per HTTPS im WLAN ausliefern
+(z. B. mit einem lokalen Zertifikat über `mkcert`) oder in einem privaten Netz wie Tailscale. Erreichbar ist die App dann nur aus dem
+eigenen Netz.
+
 ## Desktop-Test ohne Touch
 
 Maus-Ziehen funktioniert wie der Daumen. Zusätzlich: ↑/↓ Dial · ← öffnen · → zurück · `p` posten ·
@@ -79,5 +97,3 @@ Maus-Ziehen funktioniert wie der Daumen. Zusätzlich: ↑/↓ Dial · ← öffne
 
 - Inhalte, Aufnahme und Wiedergabe sind simuliert (kein echtes Audio/Video, kein Backend).
 - Die Gestenschwellen (`G` in `app.js`) sind Startwerte und sollten auf echten Geräten getestet und justiert werden.
-- Systemgesten: Unter iOS/Android kann der untere Rand mit der Home-Geste kollidieren. In einer nativen App
-  sollte „Von unten ↑“ etwas über dem Rand ansetzen (Wert `bottomZone`).

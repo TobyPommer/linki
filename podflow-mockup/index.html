@@ -4,6 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <meta name="theme-color" content="#07080d" />
+  <!-- iPhone: als Web-App vom Home-Bildschirm im Vollbild -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PodFlow" />
+  <meta name="format-detection" content="telephone=no" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>PodFlow – Gesten-Mockup</title>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -47,12 +55,11 @@
 
       <!-- Gesten-Legende -->
       <div id="hints" class="hints">
-        <div><b>⟵ vom Rand</b> Bogen öffnen · gleiten · loslassen</div>
+        <div><b>● kurz halten + gleiten</b> Bogen: Feature / Modus</div>
         <div><b>↕ gleiten</b> durch Einträge drehen</div>
         <div><b>← schnippen</b> öffnen · <b>→</b> zurück</div>
         <div><b>◯ Kreis</b> posten</div>
-        <div><b>● halten</b> sprechen</div>
-        <div><b>↑ von unten</b> Produzieren ⇄ Konsumieren</div>
+        <div><b>● lange halten</b> sprechen</div>
       </div>
     </div>
   </div>
@@ -83,5 +90,11 @@
 
   <script src="config.js"></script>
   <script src="app.js"></script>
+  <script>
+    // Offline-Fähigkeit (nur über https oder localhost aktiv)
+    if ("serviceWorker" in navigator && /^(https:|http:\/\/localhost)/.test(location.href)) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  </script>
 </body>
 </html>

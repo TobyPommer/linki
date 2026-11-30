@@ -5,13 +5,13 @@
    rechten Daumens oder über Sprache.
 
    Gesten-Grammatik (siehe README):
-     EDGE   Wisch vom rechten Rand nach innen  -> Feature-Bogen, gleiten, loslassen
+     ARC    kurz halten (~0,25 s), dann gleiten -> Feature-Bogen / Moduswechsel
      DIAL   vertikal gleiten                    -> Fokus durch Liste drehen
      FLICK← schnell nach links                  -> öffnen / ausführen
      FLICK→ schnell nach rechts                 -> zurück
      CIRCLE Kreis zeichnen                      -> Posten
-     HOLD   ~0,45 s still halten                -> Sprache (Push-to-Talk)
-     BOTTOM vom unteren Rand nach oben          -> Modus Produzieren ⇄ Konsumieren
+     HOLD   ~0,85 s still halten                -> Sprache (Push-to-Talk)
+     (Bildschirmränder bleiben bewusst frei: iOS/Android-Systemgesten)
    ===================================================================== */
 (() => {
   const C = window.PODFLOW_CONFIG;
@@ -24,9 +24,8 @@
 
   /* ---------------- Gesten-Parameter ---------------- */
   const G = {
-    edgeZone: 30,      // px vom Rand, in dem ein Edge-Swipe startet
-    bottomZone: 80,    // px vom unteren Rand
-    holdMs: 450,       // Haltezeit für Sprache
+    armMs: 260,        // kurz halten -> Bogen erscheint (dann gleiten)
+    holdMs: 850,       // weiter still halten -> Sprache
     holdSlop: 10,      // erlaubte Bewegung beim Halten
     dialStart: 14,     // ab hier zählt vertikales Gleiten als Dial
     flickMin: 55,      // min. horizontale Strecke für Flick
@@ -160,7 +159,18 @@
   }, 200);
 
   /* ---------------- Navigation (Gesten & Sprache teilen diese API) ---------------- */
-  const haptic = (p = 8) => navigator.vibrate && navigator.vibrate(p);
+  /* Haptik: Android -> navigator.vibrate. iOS Safari kennt vibrate nicht;
+     ab iOS 18 löst das Umschalten eines <input switch> einen Taptic-Impuls aus. */
+  const hapLabel = (() => {
+    const l = document.createElement("label"), i = document.createElement("input");
+    i.type = "checkbox"; i.setAttribute("switch", ""); l.appendChild(i);
+    l.style.cssText = "position:fixed;left:-9999px;opacity:0;pointer-events:none";
+    document.body.appendChild(l); return l;
+  })();
+  const haptic = (p = 8) => {
+    if (navigator.vibrate) navigator.vibrate(p);
+    else try { hapLabel.click(); } catch (_) {}
+  };
   let toastTimer;
   function toast(msg) {
     toastEl.textContent = msg; toastEl.classList.add("show");
@@ -221,33 +231,45 @@
   function restorePrev() { Object.assign(S, { level: S.prev.level, feature: S.prev.feature, sub: S.prev.sub, focus: S.prev.focus }); S.prev = null; render(); }
   function publish(target) { const l = S.prev.label; restorePrev(); haptic([30, 50, 30]); toast(`↗ „${l}“ gepostet: ${target.label}`); }
 
-  /* ---------------- Feature-Bogen ---------------- */
-  const arc = { open: false, ax: 0, ay: 0, sel: -1, angles: [] };
+  /* ---------------- Feature-Bogen ----------------
+     Öffnet sich dort, wo der Daumen kurz hält (nicht am Bildschirmrand –
+     der ist auf iPhone/Android für System-Gesten reserviert).
+     6 Features im Bogen links vom Daumen + Modus-Knoten unten rechts. */
+  const arc = { open: false, ax: 0, ay: 0, fx: 0, fy: 0, sel: -1, nodes: [] };
   const mirrorX = (x) => (S.hand === "left" ? app.clientWidth - x : x); // Eingabe & Ausgabe spiegeln
 
   function openArc(nx, ny) {
-    const R = cssNum("--arc-radius"), H = app.clientHeight, W = app.clientWidth;
-    arc.ax = W - 6; arc.ay = Math.max(R + 70, Math.min(H - R - 50, ny));
-    const n = C.features.length, a0 = 110, a1 = 250;
-    arc.angles = C.features.map((_, i) => a0 + (i * (a1 - a0)) / (n - 1));
+    const H = app.clientHeight, W = app.clientWidth;
+    arc.ax = Math.min(nx, W - 95);
+    const R = Math.min(cssNum("--arc-radius"), arc.ax - 40);
+    arc.ay = Math.max(R + 100, Math.min(H - R - 40, ny));
+    arc.fx = nx; arc.fy = ny;
+    const n = C.features.length, a0 = 105, a1 = 255;
+    arc.nodes = C.features.map((f, i) => ({ kind: "feature", f, ang: a0 + (i * (a1 - a0)) / (n - 1), r: R }));
+    const other = S.mode === "produce" ? "consume" : "produce";
+    arc.nodes.push({ kind: "mode", ang: 290, r: R * 0.72, to: other });
     arc.sel = -1; arc.open = true;
     arcEl.innerHTML = `<div class="anchor" style="left:${mirrorX(arc.ax)}px;top:${arc.ay}px"></div>` +
-      C.features.map((f, i) => {
-        const r = (arc.angles[i] * Math.PI) / 180;
-        const x = arc.ax + R * Math.cos(r), y = arc.ay - R * Math.sin(r);
-        return `<div class="node" style="--c:var(${f.color});left:${mirrorX(x)}px;top:${y}px">${f.icon}<span>${f.label}</span></div>`;
+      arc.nodes.map((nd) => {
+        const a = (nd.ang * Math.PI) / 180, x = arc.ax + nd.r * Math.cos(a), y = arc.ay - nd.r * Math.sin(a);
+        if (nd.kind === "mode") {
+          const c = nd.to === "produce" ? "--produce" : "--consume";
+          return `<div class="node mode" style="--c:var(${c});left:${mirrorX(x)}px;top:${y}px">${nd.to === "produce" ? "●" : "▶"}<span>${nd.to === "produce" ? "Produzieren" : "Konsumieren"}</span></div>`;
+        }
+        return `<div class="node" style="--c:var(${nd.f.color});left:${mirrorX(x)}px;top:${y}px">${nd.f.icon}<span>${nd.f.label}</span></div>`;
       }).join("");
     arcEl.style.setProperty("--ax", mirrorX(arc.ax) + "px"); arcEl.style.setProperty("--ay", arc.ay + "px");
     arcEl.classList.add("open"); app.classList.add("arc-open"); haptic(10);
   }
+  // Auswahl nach RICHTUNG der Daumenbewegung (Marking-Menu) – robust, auch blind bedienbar
   function updateArc(nx, ny) {
-    const dx = nx - arc.ax, dy = ny - arc.ay;
+    const dx = nx - arc.fx, dy = ny - arc.fy;
     let sel = -1;
     if (Math.hypot(dx, dy) > G.arcDeadzone) {
       const ang = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
       let best = 1e9;
-      arc.angles.forEach((a, i) => { const d = Math.abs(a - ang); if (d < best) { best = d; sel = i; } });
-      if (best > 40) sel = -1;
+      arc.nodes.forEach((nd, i) => { let d = Math.abs(nd.ang - ang); d = Math.min(d, 360 - d); if (d < best) { best = d; sel = i; } });
+      if (best > 30) sel = -1;
     }
     if (sel !== arc.sel) {
       arc.sel = sel; if (sel >= 0) haptic(6);
@@ -256,34 +278,43 @@
   }
   function closeArc(commit) {
     arcEl.classList.remove("open"); app.classList.remove("arc-open"); arc.open = false;
-    if (commit && arc.sel >= 0) goFeature(C.features[arc.sel].id);
+    if (!commit || arc.sel < 0) return;
+    const nd = arc.nodes[arc.sel];
+    if (nd.kind === "mode") setMode(nd.to); else goFeature(nd.f.id);
   }
 
   /* ---------------- Gesten-Erkennung ---------------- */
-  let g = null, holdTimer = null;
+  let g = null, armTimer = null, holdTimer = null;
+  const clearTimers = () => { clearTimeout(armTimer); clearTimeout(holdTimer); };
 
   function resizeCanvas() { canvas.width = app.clientWidth * devicePixelRatio; canvas.height = app.clientHeight * devicePixelRatio; }
   function pos(e) { const r = app.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
   app.addEventListener("pointerdown", (e) => {
     if (voiceEl.classList.contains("open") && e.target === voiceInput) return;
+    if (g) return; // nur ein Finger
     app.setPointerCapture(e.pointerId);
-    const p = pos(e), nx = mirrorX(p.x), W = app.clientWidth, H = app.clientHeight;
-    g = { sx: nx, sy: p.y, t0: performance.now(), pts: [{ x: p.x, y: p.y }], type: "free", lastStep: p.y, focus0: S.focus, moved: 0 };
-    if (nx > W - G.edgeZone) g.type = "edge";
-    else if (p.y > H - G.bottomZone) g.type = "bottom";
+    const p = pos(e), nx = mirrorX(p.x);
+    g = { id: e.pointerId, sx: nx, sy: p.y, t0: performance.now(), pts: [{ x: p.x, y: p.y }], type: "free", lastStep: p.y, moved: 0 };
     hintsEl.classList.add("hide");
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => { if (g && g.moved < G.holdSlop && g.type !== "edge") { g.type = "voice"; startVoice(); } }, G.holdMs);
+    clearTimers();
+    // Phase 1: kurz halten -> Bogen
+    armTimer = setTimeout(() => {
+      if (g && g.type === "free" && g.moved < G.holdSlop) { g.type = "arc"; openArc(g.sx, g.sy); }
+    }, G.armMs);
+    // Phase 2: weiter still halten -> Sprache
+    holdTimer = setTimeout(() => {
+      if (g && g.type === "arc" && g.moved < G.holdSlop) { closeArc(false); g.type = "voice"; startVoice(); }
+    }, G.holdMs);
   });
 
   app.addEventListener("pointermove", (e) => {
-    if (!g) return;
+    if (!g || e.pointerId !== g.id) return;
     const p = pos(e), nx = mirrorX(p.x), dx = nx - g.sx, dy = p.y - g.sy;
     g.pts.push({ x: p.x, y: p.y }); g.moved = Math.max(g.moved, Math.hypot(dx, dy));
     drawTrail();
     if (g.type === "voice") return;
-    if (g.type === "edge") { if (!arc.open && dx < -12) openArc(nx, p.y); if (arc.open) updateArc(nx, p.y); return; }
+    if (g.type === "arc") { updateArc(nx, p.y); return; }
     if (g.type === "free" && Math.abs(dy) > G.dialStart && Math.abs(dy) > Math.abs(dx) * 1.2) g.type = "dial";
     if (g.type === "dial") {
       const step = cssNum("--item-step") * 0.7, d = p.y - g.lastStep;
@@ -292,21 +323,20 @@
   });
 
   const end = (e) => {
-    clearTimeout(holdTimer);
-    if (!g) return;
+    if (!g || e.pointerId !== g.id) return;
+    clearTimers();
     const p = pos(e), dx = mirrorX(p.x) - g.sx, dy = p.y - g.sy, dt = performance.now() - g.t0;
     const type = g.type, pts = g.pts;
     g = null; fadeTrail();
 
     if (type === "voice") return stopVoice();
-    if (type === "edge") return closeArc(true);
-    if (isCircle(pts)) { if (type === "dial") { S.focus = Math.min(S.focus, items().length - 1); } return openPost(); }
-    if (type === "bottom" && dy < -60 && Math.abs(dy) > Math.abs(dx)) return setMode(S.mode === "produce" ? "consume" : "produce");
+    if (type === "arc") return closeArc(true);
+    if (isCircle(pts)) return openPost();
     if (type === "dial") return;
     if (Math.abs(dx) > G.flickMin && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < G.flickMaxMs * 2) return dx < 0 ? activate() : back();
   };
   app.addEventListener("pointerup", end);
-  app.addEventListener("pointercancel", (e) => { clearTimeout(holdTimer); if (g?.type === "voice") stopVoice(); if (arc.open) closeArc(false); g = null; fadeTrail(); });
+  app.addEventListener("pointercancel", (e) => { if (!g || e.pointerId !== g.id) return; clearTimers(); if (g.type === "voice") stopVoice(); if (arc.open) closeArc(false); g = null; fadeTrail(); });
 
   function isCircle(pts) {
     if (pts.length < 14) return false;
